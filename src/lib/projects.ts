@@ -1,0 +1,73 @@
+import { supabase } from './supabase'
+import { calculateDistribution } from './distribution'
+import type { Project, ProjectInput, ProjectStatus } from './types'
+
+function assertClient() {
+  if (!supabase) throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.')
+  return supabase
+}
+
+function toRow(input: ProjectInput, createdBy: string) {
+  const distribution = calculateDistribution(input)
+  if (distribution.error) throw new Error(distribution.error)
+  return {
+    client_name: input.clientName.trim(),
+    company_name: input.companyName?.trim() || null,
+    contact_number: input.contactNumber?.trim() || null,
+    email: input.email?.trim().toLowerCase() || null,
+    project_name: input.projectName.trim(),
+    project_value: input.projectValue,
+    project_date: input.projectDate,
+    project_types: input.projectTypes,
+    referral_enabled: input.referralEnabled,
+    referral_person_name: input.referralPersonName?.trim() || null,
+    referral_type: input.referralType || null,
+    referral_percent: input.referralEnabled ? (input.referralPercent ?? 10) : 0,
+    video_enabled: input.videoEnabled,
+    video_cost: input.videoEnabled ? input.videoCost : 0,
+    company_share: distribution.company,
+    sales_share: distribution.sales,
+    technical_allocation: distribution.technicalAllocation,
+    technical_share: distribution.technical,
+    video_share: distribution.video,
+    referral_share: distribution.referral,
+    created_by: createdBy,
+  }
+}
+
+export async function listProjects(): Promise<Project[]> {
+  const client = assertClient()
+  const { data, error } = await client.from('projects').select('*').order('created_at', { ascending: false })
+  if (error) throw error
+  return data as Project[]
+}
+
+export async function createProject(input: ProjectInput): Promise<Project> {
+  const client = assertClient()
+  const { data: userData, error: userError } = await client.auth.getUser()
+  if (userError || !userData.user) throw userError ?? new Error('You must be signed in to create a project.')
+  const { data, error } = await client.from('projects').insert(toRow(input, userData.user.id)).select('*').single()
+  if (error) throw error
+  return data as Project
+}
+
+export async function updateProject(id: string, input: ProjectInput): Promise<Project> {
+  const client = assertClient()
+  const { data: userData, error: userError } = await client.auth.getUser()
+  if (userError || !userData.user) throw userError ?? new Error('You must be signed in to update a project.')
+  const { data, error } = await client.from('projects').update(toRow(input, userData.user.id)).eq('id', id).select('*').single()
+  if (error) throw error
+  return data as Project
+}
+
+export async function updateProjectStatus(id: string, status: ProjectStatus): Promise<void> {
+  const client = assertClient()
+  const { error } = await client.from('projects').update({ status }).eq('id', id)
+  if (error) throw error
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const client = assertClient()
+  const { error } = await client.from('projects').delete().eq('id', id)
+  if (error) throw error
+}
