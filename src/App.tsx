@@ -46,7 +46,7 @@ const money = (value: number) => `₹${value.toLocaleString('en-IN')}`
 const compact = (value: number) => value >= 100000 ? `₹${(value / 100000).toFixed(2)}L` : money(value)
 function toProjectRow(project: Project) {
   const initials = project.client_name.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase()
-  return { id: project.project_code, client: project.client_name, project: project.project_name, type: project.project_types[0] || 'General', amount: project.project_value, date: project.project_date, status: project.status === 'in_progress' ? 'In progress' : project.status[0].toUpperCase() + project.status.slice(1), initials, tone: 'blue' }
+  return { id: project.project_code, client: project.client_name, project: project.project_name, type: project.project_types[0] || 'General', amount: project.project_value, date: project.project_date, status: project.status === 'in_progress' ? 'In progress' : project.status[0].toUpperCase() + project.status.slice(1), initials, tone: 'blue', company: project.company_share, sales: project.sales_share, technical: project.technical_share, video: project.video_share, referral: project.referral_share }
 }
 
 function LoginScreen({ onSignIn }: { onSignIn: (email: string, password: string) => Promise<void> }) {
@@ -79,7 +79,7 @@ function App() {
 
   if (auth.loading) return <div className="auth-loading">Loading your workspace…</div>
   if (auth.configured && !auth.session) return <LoginScreen onSignIn={auth.signIn} />
-  const displayedProjects = remoteProjects.length ? remoteProjects.map(toProjectRow) : projects
+  const displayedProjects = remoteProjects.length ? remoteProjects.map(toProjectRow) : projects.map(project => ({ ...project, company: project.amount * .1, sales: project.amount * .3, technical: project.amount * .6, video: 0, referral: 0 }))
 
   return (
     <div className={`app-shell ${dark ? 'dark' : ''}`}>
@@ -112,14 +112,16 @@ function Dashboard({ onNew, rows }: { onNew: () => void; rows: ReturnType<typeof
   const companyEarnings = totalRevenue * 0.1
   const salesEarnings = totalRevenue * 0.3
   const technicalEarnings = totalRevenue * 0.6
+  const videoEarnings = rows.reduce((total, project) => total + project.video, 0)
+  const referralEarnings = rows.reduce((total, project) => total + project.referral, 0)
   const kpis = [
     ['Total revenue', money(totalRevenue), 'Live', CircleDollarSign, 'blue', 'from projects'],
     ['Active projects', String(rows.filter(project => project.status === 'In progress' || project.status === 'Pending').length), 'Live', BriefcaseBusiness, 'violet', 'current pipeline'],
     ['Company earnings', money(companyEarnings), '10%', WalletCards, 'indigo', 'workspace rule'],
     ['Sales earnings', money(salesEarnings), '30%', TrendingUp, 'purple', 'workspace rule'],
     ['Technical earnings', money(technicalEarnings), '60%', Zap, 'teal', 'before video'],
-    ['Video team earnings', money(0), 'Live', Zap, 'orange', 'from projects'],
-    ['Referral commission', money(0), 'Live', UsersRound, 'orange', 'from projects'],
+    ['Video team earnings', money(videoEarnings), 'Live', Zap, 'orange', 'from projects'],
+    ['Referral commission', money(referralEarnings), 'Live', UsersRound, 'orange', 'from projects'],
     ['Monthly revenue', money(totalRevenue), 'Live', CalendarDays, 'current total'],
   ] as const
   return <><PageHeader eyebrow="Tuesday, July 30, 2024" title="Good morning, Arjun" description="Here's what's happening with your work share today." action={<button className="primary-button" onClick={onNew}><Plus size={17} /> New project</button>} />

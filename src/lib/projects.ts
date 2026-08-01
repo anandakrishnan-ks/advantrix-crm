@@ -7,7 +7,7 @@ function assertClient() {
   return supabase
 }
 
-function toRow(input: ProjectInput, createdBy: string) {
+function toRow(input: ProjectInput, createdBy?: string) {
   const distribution = calculateDistribution(input)
   if (distribution.error) throw new Error(distribution.error)
   return {
@@ -31,7 +31,7 @@ function toRow(input: ProjectInput, createdBy: string) {
     technical_share: distribution.technical,
     video_share: distribution.video,
     referral_share: distribution.referral,
-    created_by: createdBy,
+    ...(createdBy ? { created_by: createdBy } : {}),
   }
 }
 
@@ -53,9 +53,7 @@ export async function createProject(input: ProjectInput): Promise<Project> {
 
 export async function updateProject(id: string, input: ProjectInput): Promise<Project> {
   const client = assertClient()
-  const { data: userData, error: userError } = await client.auth.getUser()
-  if (userError || !userData.user) throw userError ?? new Error('You must be signed in to update a project.')
-  const { data, error } = await client.from('projects').update(toRow(input, userData.user.id)).eq('id', id).select('*').single()
+  const { data, error } = await client.from('projects').update(toRow(input)).eq('id', id).select('*').single()
   if (error) throw error
   return data as Project
 }
