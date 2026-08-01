@@ -1,24 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import {
   ArrowUpRight, BarChart3, Bell, BriefcaseBusiness, Calculator, CalendarDays,
   ChevronDown, CircleDollarSign, Download, FileBarChart, FileText,
   LayoutDashboard, Menu, Moon, MoreHorizontal, PackagePlus,
-  Plus, Search, Settings, ShieldCheck, Sun, TrendingUp,
+  FileSpreadsheet, Plus, Search, Settings, ShieldCheck, Sun, TrendingUp,
   UsersRound, WalletCards, X, Zap,
 } from 'lucide-react'
 import {
   Area, AreaChart, CartesianGrid, Cell, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts'
+import * as XLSX from 'xlsx'
 import { useAuth } from './lib/auth'
-import { createProject, deleteProject, listProjects } from './lib/projects'
+import { createProject, createProjects, deleteProject, listProjects } from './lib/projects'
 import { calculateDistribution } from './lib/distribution'
-import type { Project } from './lib/types'
+import type { Project, ProjectInput } from './lib/types'
 
-type Page = 'Dashboard' | 'New Project' | 'Projects' | 'Calculator' | 'Team Management' | 'Reports' | 'Analytics' | 'Settings'
+type Page = 'Dashboard' | 'New Project' | 'Projects' | 'Calculator' | 'Import Data' | 'Team Management' | 'Reports' | 'Analytics' | 'Settings'
 
 const navGroups = [
-  { label: 'Workspace', items: [['Dashboard', LayoutDashboard], ['New Project', PackagePlus], ['Projects', BriefcaseBusiness], ['Calculator', Calculator]] },
+  { label: 'Workspace', items: [['Dashboard', LayoutDashboard], ['New Project', PackagePlus], ['Projects', BriefcaseBusiness], ['Calculator', Calculator], ['Import Data', FileSpreadsheet]] },
   { label: 'Manage', items: [['Team Management', UsersRound], ['Reports', FileBarChart], ['Analytics', BarChart3]] },
   { label: 'System', items: [['Settings', Settings]] },
 ] as const
@@ -77,7 +78,7 @@ function App() {
       </aside>
       <main className="main">
         <header className="topbar"><button className="icon-button mobile-menu" onClick={() => setMobileNav(true)}><Menu size={20} /></button><div className="breadcrumbs"><span>Workspace</span><span>/</span><b>{page}</b></div><div className="top-actions"><div className="search"><Search size={16} /><input placeholder="Search anything..." /><kbd>⌘ K</kbd></div><button className="icon-button" onClick={() => setDark(!dark)} aria-label="Toggle theme">{dark ? <Sun size={18} /> : <Moon size={18} />}</button><div className="notification-wrap"><button className="icon-button" onClick={() => setShowNotifications(!showNotifications)}><Bell size={18} /></button>{showNotifications && <div className="notification-popover"><b>Notifications</b><p>No new notifications</p></div>}</div><div className="top-avatar">{(auth.profile?.full_name || 'A').slice(0, 2).toUpperCase()}</div></div></header>
-        <div className="content">{dataError && <div className="error-message global-error">{dataError}</div>}{page === 'Dashboard' ? <Dashboard onNew={() => setPage('New Project')} rows={displayedProjects} userName={auth.profile?.full_name || 'Administrator'} /> : page === 'New Project' || page === 'Calculator' ? <CalculatorPage mode={page} onBack={() => setPage('Dashboard')} onCreated={project => { setRemoteProjects(current => [project, ...current]); setPage('Projects') }} /> : page === 'Projects' ? <ProjectsPage onNew={() => setPage('New Project')} rows={displayedProjects} onDelete={async id => { await deleteProject(id); setRemoteProjects(current => current.filter(project => project.id !== id)) }} /> : <PlaceholderPage page={page} onNew={() => setPage('New Project')} />}</div>
+        <div className="content">{dataError && <div className="error-message global-error">{dataError}</div>}{page === 'Dashboard' ? <Dashboard onNew={() => setPage('New Project')} rows={displayedProjects} userName={auth.profile?.full_name || 'Administrator'} /> : page === 'New Project' || page === 'Calculator' ? <CalculatorPage mode={page} onBack={() => setPage('Dashboard')} onCreated={project => { setRemoteProjects(current => [project, ...current]); setPage('Projects') }} /> : page === 'Projects' ? <ProjectsPage onNew={() => setPage('New Project')} rows={displayedProjects} onDelete={async id => { await deleteProject(id); setRemoteProjects(current => current.filter(project => project.id !== id)) }} /> : page === 'Import Data' ? <ImportDataPage onImported={imported => { setRemoteProjects(current => [...imported, ...current]); setPage('Projects') }} /> : <PlaceholderPage page={page} onNew={() => setPage('New Project')} />}</div>
       </main>
     </div>
   )
@@ -146,6 +147,63 @@ function CalculatorPage({ mode, onBack, onCreated }: { mode: Page; onBack: () =>
 }
 
 function Allocation({ name, amount, percent, color }: { name: string; amount: number; percent: number; color: string }) { return <div className="allocation"><div className="allocation-top"><span><i className={`allocation-dot ${color}`} />{name}</span><b>{money(amount)}</b></div><div className="progress-track"><div className={`progress-fill ${color}`} style={{ width: `${percent}%` }} /></div><small>{percent}% share</small></div> }
+
+function ImportDataPage({ onImported }: { onImported: (projects: Project[]) => void }) {
+  const [rows, setRows] = useState<ProjectInput[]>([])
+  const [fileName, setFileName] = useState('')
+  const [error, setError] = useState('')
+  const [duplicates, setDuplicates] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  const requiredColumns = ['clientName', 'projectName', 'projectValue', 'projectDate']
+
+  const normalizeRow = (row: Record<string, unknown>): ProjectInput => ({
+    clientName: String(row.clientName ?? row.client_name ?? row.client ?? '').trim(),
+    companyName: String(row.companyName ?? row.company_name ?? '').trim(),
+    contactNumber: String(row.contactNumber ?? row.contact_number ?? '').trim(),
+    email: String(row.email ?? '').trim(),
+    projectName: String(row.projectName ?? row.project_name ?? row.project ?? '').trim(),
+    projectValue: Number(row.projectValue ?? row.project_value ?? row.amount ?? 0),
+    projectDate: String(row.projectDate ?? row.project_date ?? row.date ?? '').slice(0, 10),
+    projectTypes: String(row.projectTypes ?? row.project_types ?? row.type ?? '').split(',').map(value => value.trim()).filter(Boolean),
+    referralEnabled: false,
+    referralPercent: 0,
+    videoEnabled: false,
+    videoCost: 0,
+  })
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setFileName(file.name); setRows([]); setDuplicates([]); setError('')
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true })
+      const sheet = workbook.Sheets[workbook.SheetNames[0]]
+      if (!sheet) throw new Error('The selected file does not contain a worksheet.')
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+      if (!rawRows.length) throw new Error('The selected file has no records.')
+      const headers = Object.keys(rawRows[0]).map(header => header.trim())
+      const missing = requiredColumns.filter(column => !headers.includes(column) && !headers.includes(column.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`)))
+      if (missing.length) throw new Error(`Missing required columns: ${missing.join(', ')}`)
+      const parsed = rawRows.map(normalizeRow)
+      const invalid = parsed.findIndex(row => !row.clientName || !row.projectName || row.projectValue <= 0 || !row.projectDate)
+      if (invalid >= 0) throw new Error(`Row ${invalid + 2} has an empty required field or invalid project value.`)
+      const seen = new Set<string>()
+      const duplicateRows = parsed.map(row => `${row.clientName} / ${row.projectName}`).filter(key => seen.has(key) || (seen.add(key), false))
+      setDuplicates(duplicateRows)
+      setRows(parsed)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to read the selected file.')
+    }
+  }
+
+  const importRows = async () => {
+    if (!rows.length || duplicates.length) return
+    setSaving(true); setError('')
+    try { onImported(await createProjects(rows)) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to import records.') } finally { setSaving(false) }
+  }
+
+  return <><PageHeader eyebrow="Workspace / Import data" title="Import data" description="Upload real project data when your workspace is ready." /><div className="placeholder-grid"><div className="panel form-panel"><div className="form-section"><div className="section-title"><div><h2>Upload CSV or XLSX</h2><span>Required columns: clientName, projectName, projectValue, projectDate</span></div><span className="soft-badge">Preview first</span></div><label className="file-drop"><FileSpreadsheet size={22} /><span>{fileName || 'Choose a CSV or XLSX file'}</span><small>Nothing is imported until you confirm.</small><input type="file" accept=".csv,.xlsx,.xls" onChange={event => void handleFile(event)} /></label>{error && <div className="error-message">{error}</div>}{duplicates.length > 0 && <div className="error-message">Duplicate records found: {duplicates.join(', ')}. Resolve duplicates before importing.</div>}</div>{rows.length > 0 && <div className="form-section"><div className="section-title"><div><h2>Import preview</h2><span>{rows.length} valid record{rows.length === 1 ? '' : 's'} ready for review</span></div><button className="primary-button" disabled={saving || duplicates.length > 0} onClick={() => void importRows()}>{saving ? 'Importing…' : 'Confirm import'}</button></div><div className="table-scroll"><table><thead><tr><th>Client</th><th>Project</th><th>Value</th><th>Date</th></tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.clientName}-${row.projectName}-${index}`}><td>{row.clientName}</td><td>{row.projectName}</td><td>{money(row.projectValue)}</td><td>{row.projectDate}</td></tr>)}</tbody></table></div></div>}</div><div className="panel insight-card"><FileSpreadsheet size={20} /><h3>Safe import workflow</h3><b>{rows.length ? `${rows.length} records ready` : 'No file selected'}</b><p>Records are validated in the browser, duplicate rows are blocked, and imports are written to Supabase only after confirmation.</p></div></div></>
+}
 
 function PlaceholderPage({ page, onNew }: { page: Page; onNew: () => void }) { const titles: Record<string, string> = { 'Team Management': 'Team management', Reports: 'Reports', Analytics: 'Analytics', Settings: 'Settings' }; return <><PageHeader eyebrow={`Workspace / ${page}`} title={titles[page]} description="A clear view of your business performance, ready when you need it." action={page === 'Reports' ? <button className="primary-button"><Download size={17} /> Export report</button> : undefined} /><div className="placeholder-grid"><div className="panel empty-state"><div className="empty-icon"><FileText size={24} /></div><h2>{page === 'Analytics' ? 'Your analytics are coming together' : `${titles[page]} is ready to configure`}</h2><p>Connect your workspace data to unlock detailed insights and streamlined controls.</p>{page === 'Team Management' && <button className="primary-button" onClick={onNew}><Plus size={17} /> Add team member</button>}</div><div className="panel insight-card"><TrendingUp size={20} /><h3>Workspace health</h3><b>Excellent</b><p>Your revenue distribution is on track this month.</p></div></div></> }
 

@@ -51,6 +51,16 @@ export async function createProject(input: ProjectInput): Promise<Project> {
   return data as Project
 }
 
+export async function createProjects(inputs: ProjectInput[]): Promise<Project[]> {
+  const client = assertClient()
+  const { data: userData, error: userError } = await client.auth.getUser()
+  if (userError || !userData.user) throw userError ?? new Error('You must be signed in to import projects.')
+  const rows = inputs.map(input => ({ ...toRow(input), created_by: userData.user.id }))
+  const { data, error } = await client.from('projects').insert(rows).select('*')
+  if (error) throw error
+  return data as Project[]
+}
+
 export async function updateProject(id: string, input: ProjectInput): Promise<Project> {
   const client = assertClient()
   const { data, error } = await client.from('projects').update(toRow(input)).eq('id', id).select('*').single()
