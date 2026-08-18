@@ -32,6 +32,7 @@ export interface Project {
   technical_share: number
   video_share: number
   referral_share: number
+  distribution_mode?: 'automatic' | 'manual'
   created_at: string
 }
 
@@ -50,4 +51,13 @@ export interface ProjectInput {
   referralPercent?: number
   videoEnabled: boolean
   videoCost: number
+  distributionMode?: 'automatic' | 'manual'
+  distributionRows?: Array<{
+    employeeId: string | null
+    recipientType: 'Employee' | 'Company' | 'Video Production' | 'Referral' | 'Other'
+    recipientName: string
+    departmentId?: string | null
+    amount: number
+    notes?: string
+  }>
 }
